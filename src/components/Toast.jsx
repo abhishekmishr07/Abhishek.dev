@@ -20,7 +20,7 @@ export default function Toast({ toasts, onDismiss, offsetBottom = false }) {
 
   return (
     <div
-      className={`fixed left-4 z-[95] flex max-w-sm flex-col gap-2 pointer-events-none ${
+      className={`fixed right-4 z-[95] flex max-w-sm flex-col items-end gap-2 pointer-events-none ${
         offsetBottom ? 'bottom-20' : 'bottom-4'
       }`}
       aria-live="polite"

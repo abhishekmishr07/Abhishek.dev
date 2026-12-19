@@ -1,4 +1,4 @@
-// Local date utilities (always YYYY-MM-DD in the user's local timezone)
+// Local date & time utilities (YYYY-MM-DD in local timezone)
 
 export function getTodayKey(date = new Date()) {
   const year = date.getFullYear()
@@ -39,12 +39,11 @@ export function formatShortDate(dateKey) {
   })
 }
 
-export function formatFullDate(date = new Date()) {
+export function formatCompactDate(date = new Date()) {
   return date.toLocaleDateString('en-GB', {
-    weekday: 'long',
+    weekday: 'short',
     day: '2-digit',
     month: 'short',
-    year: 'numeric',
   })
 }
 
@@ -57,21 +56,28 @@ export function formatClock(date = new Date()) {
   })
 }
 
-export function getGreeting(date = new Date()) {
-  const hour = date.getHours()
-  if (hour < 12) return 'Good Morning'
-  if (hour < 17) return 'Good Afternoon'
-  return 'Good Evening'
+export function formatStopwatch(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0))
+  const hours = Math.floor(s / 3600)
+  const mins = Math.floor((s % 3600) / 60)
+  const secs = s % 60
+  return [hours, mins, secs].map((n) => String(n).padStart(2, '0')).join(':')
+}
+
+export function formatStudyDuration(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0))
+  const hours = Math.floor(s / 3600)
+  const mins = Math.floor((s % 3600) / 60)
+  if (hours > 0 && mins > 0) return `${hours}h ${mins}m`
+  if (hours > 0) return `${hours}h`
+  if (mins > 0) return `${mins}m`
+  if (s > 0) return `${s}s`
+  return '0m'
 }
 
 export function getTargetCountdown(targetEndDate, status) {
   if (status === 'completed') {
-    return {
-      label: 'Completed',
-      tone: 'emerald',
-      daysRemaining: 0,
-      isOverdue: false,
-    }
+    return { label: 'Done', tone: 'emerald', daysRemaining: 0, isOverdue: false }
   }
   if (!targetEndDate) return null
 
@@ -79,52 +85,35 @@ export function getTargetCountdown(targetEndDate, status) {
   const remaining = diffDays(today, targetEndDate)
 
   if (remaining > 1) {
-    return {
-      label: `${remaining} days left`,
-      tone: 'cyan',
-      daysRemaining: remaining,
-      isOverdue: false,
-    }
+    return { label: `${remaining}d left`, tone: 'cyan', daysRemaining: remaining, isOverdue: false }
   }
   if (remaining === 1) {
-    return {
-      label: '1 day left',
-      tone: 'amber',
-      daysRemaining: 1,
-      isOverdue: false,
-    }
+    return { label: '1d left', tone: 'amber', daysRemaining: 1, isOverdue: false }
   }
   if (remaining === 0) {
-    return {
-      label: 'Due today',
-      tone: 'amber',
-      daysRemaining: 0,
-      isOverdue: false,
-    }
+    return { label: 'Due today', tone: 'amber', daysRemaining: 0, isOverdue: false }
   }
   const overdueBy = Math.abs(remaining)
   return {
-    label: `Overdue by ${overdueBy} ${overdueBy === 1 ? 'day' : 'days'}`,
+    label: `Overdue ${overdueBy}d`,
     tone: 'rose',
     daysRemaining: remaining,
     isOverdue: true,
   }
 }
 
-export function calculateStreak(heatmap = {}) {
+export function calculateStreak(heatmap = {}, studyTimeByDate = {}) {
+  const hasActivity = (key) => (heatmap[key] || 0) > 0 || (studyTimeByDate[key] || 0) > 0
   const todayKey = getTodayKey()
   let cursorKey = todayKey
 
-  // If user hasn't logged today yet, check if yesterday keeps the streak alive
-  if (!heatmap[todayKey] || heatmap[todayKey] <= 0) {
+  if (!hasActivity(todayKey)) {
     cursorKey = addDaysToKey(todayKey, -1)
-    if (!heatmap[cursorKey] || heatmap[cursorKey] <= 0) {
-      return 0
-    }
+    if (!hasActivity(cursorKey)) return 0
   }
 
   let streak = 0
-  while (heatmap[cursorKey] && heatmap[cursorKey] > 0) {
+  while (hasActivity(cursorKey)) {
     streak += 1
     cursorKey = addDaysToKey(cursorKey, -1)
   }

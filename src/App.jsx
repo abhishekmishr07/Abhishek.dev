@@ -1,29 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import confetti from 'canvas-confetti'
-import {
-  Check,
-  Code2,
-  Filter,
-  Layers,
-  LayoutGrid,
-  Plus,
-  Search,
-  Sparkles,
-  X,
-} from 'lucide-react'
-import Header from './components/Header'
-import StatsBar from './components/StatsBar'
-import PhaseStepper from './components/PhaseStepper'
-import ActiveFocusCard from './components/ActiveFocusCard'
-import RevisionsAlert from './components/RevisionsAlert'
-import Heatmap from './components/Heatmap'
-import TopicCard from './components/TopicCard'
+import { Plus, Search, X } from 'lucide-react'
+import TopBar from './components/TopBar'
+import Sidebar from './components/Sidebar'
+import TopThreeBar from './components/TopThreeBar'
+import TopicRow from './components/TopicRow'
 import TopicDrawer from './components/TopicDrawer'
-import PomodoroWidget from './components/PomodoroWidget'
+import ActivityModal from './components/ActivityModal'
 import TopicModal from './components/TopicModal'
 import ConfirmModal from './components/ConfirmModal'
 import Toast from './components/Toast'
-import YouTubePlayerModal from './components/YouTubePlayerModal'
 import { createInitialState } from './data/initialRoadmap'
 import {
   clearState,
@@ -36,29 +22,16 @@ import {
   addDaysToKey,
   buildRevisionSchedule,
   calculateStreak,
+  formatStudyDuration,
   getTodayKey,
 } from './utils/dateUtils'
-
-const TRACK_TABS = [
-  { id: 'all', label: 'All tracks', icon: LayoutGrid },
-  { id: 'fullstack', label: 'Full Stack AI', icon: Layers },
-  { id: 'dsa', label: 'DSA Mastery', icon: Code2 },
-]
-
-const STATUS_FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'not_started', label: 'Todo' },
-  { id: 'in_progress', label: 'In progress' },
-  { id: 'completed', label: 'Done' },
-  { id: 'resolve', label: 'Re-solve' },
-]
 
 function fireConfetti() {
   try {
     confetti({
-      particleCount: 55,
-      spread: 60,
-      origin: { y: 0.62 },
+      particleCount: 45,
+      spread: 55,
+      origin: { y: 0.65 },
       colors: ['#10b981', '#06b6d4', '#f59e0b', '#e4e4e7'],
       disableForReducedMotion: true,
     })
@@ -69,13 +42,19 @@ function fireConfetti() {
 
 export default function App() {
   const [state, setState] = useState(() => loadState())
-  const [activeTrack, setActiveTrack] = useState('all') // 'all' | 'fullstack' | 'dsa'
-  const [selectedPhaseId, setSelectedPhaseId] = useState(null)
+  const [activeTrack, setActiveTrack] = useState('fullstack') // 'fullstack' | 'dsa'
+  const [selectedPhaseId, setSelectedPhaseId] = useState(() => {
+    const initial = loadState()
+    const first = initial.phases
+      .filter((p) => p.track === 'fullstack')
+      .sort((a, b) => a.order - b.order)[0]
+    return first?.id || 'fs-p1'
+  })
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [activityOpen, setActivityOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [drawerTopicId, setDrawerTopicId] = useState(null)
-  const [activePlayer, setActivePlayer] = useState(null) // { topicId, videoId, minimized }
-
+  const [statusFilter, setStatusFilter] = useState('all') // 'all' | 'todo' | 'in_progress' | 'completed' | 'resolve'
+  const [drawer, setDrawer] = useState({ topicId: null, tab: 'overview' })
   const [topicModal, setTopicModal] = useState({
     open: false,
     mode: 'create',
@@ -83,35 +62,29 @@ export default function App() {
     defaultTrack: 'fullstack',
     defaultPhaseId: '',
   })
-  const [confirmState, setConfirmState] = useState(null) // { type: 'reset' | 'delete_topic', topic? }
+  const [confirmState, setConfirmState] = useState(null)
   const [toasts, setToasts] = useState([])
 
-  const roadmapRef = useRef(null)
   const toastCounter = useRef(0)
 
   const pushToast = useCallback((message, tone = 'info') => {
     const id = ++toastCounter.current
-    setToasts((prev) => [...prev.slice(-3), { id, message, tone }])
+    setToasts((prev) => [...prev.slice(-2), { id, message, tone }])
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 3400)
+    }, 3200)
   }, [])
 
   const dismissToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
-  // Sync theme class on <html>
+  // Theme sync
   useEffect(() => {
-    const root = document.documentElement
-    if (state.theme === 'dark') {
-      root.classList.add('dark')
-    } else {
-      root.classList.remove('dark')
-    }
+    document.documentElement.classList.toggle('dark', state.theme === 'dark')
   }, [state.theme])
 
-  // Persist to localStorage on every state update
+  // Persist to localStorage (abhishek_dev_ai_os_v2)
   useEffect(() => {
     const result = saveState(state)
     if (!result.ok && result.error) {
@@ -119,35 +92,25 @@ export default function App() {
     }
   }, [state, pushToast])
 
-  // Derived stats
-  const stats = useMemo(() => {
-    const fullstackTopics = state.topics.filter((t) => t.track === 'fullstack')
-    const dsaTopics = state.topics.filter((t) => t.track === 'dsa')
-    const fullstackDone = fullstackTopics.filter((t) => t.status === 'completed').length
-    const dsaDone = dsaTopics.filter((t) => t.status === 'completed').length
-    const overallTotal = state.topics.length
-    const overallDone = fullstackDone + dsaDone
-    const overallPercent = overallTotal > 0 ? Math.round((overallDone / overallTotal) * 100) : 0
-    const fullstackPercent =
-      fullstackTopics.length > 0 ? Math.round((fullstackDone / fullstackTopics.length) * 100) : 0
-    const dsaPercent = dsaTopics.length > 0 ? Math.round((dsaDone / dsaTopics.length) * 100) : 0
-    const streak = calculateStreak(state.heatmap)
-    const todayCount = Number(state.heatmap[getTodayKey()] || 0)
+  // Ensure selectedPhaseId always belongs to activeTrack
+  const trackPhases = useMemo(
+    () =>
+      state.phases
+        .filter((p) => p.track === activeTrack)
+        .sort((a, b) => a.order - b.order),
+    [state.phases, activeTrack]
+  )
 
-    return {
-      overallPercent,
-      overallDone,
-      overallTotal,
-      fullstackDone,
-      fullstackTotal: fullstackTopics.length,
-      fullstackPercent,
-      dsaDone,
-      dsaTotal: dsaTopics.length,
-      dsaPercent,
-      streak,
-      todayCount,
+  useEffect(() => {
+    if (!trackPhases.some((p) => p.id === selectedPhaseId)) {
+      setSelectedPhaseId(trackPhases[0]?.id || null)
     }
-  }, [state.topics, state.heatmap])
+  }, [trackPhases, selectedPhaseId])
+
+  const selectedPhase = useMemo(
+    () => state.phases.find((p) => p.id === selectedPhaseId) || trackPhases[0] || null,
+    [state.phases, selectedPhaseId, trackPhases]
+  )
 
   const phaseMap = useMemo(() => {
     const map = {}
@@ -155,107 +118,91 @@ export default function App() {
     return map
   }, [state.phases])
 
-  const visiblePhases = useMemo(() => {
-    const ordered = [...state.phases].sort((a, b) => {
-      if (a.track !== b.track) return a.track === 'fullstack' ? -1 : 1
-      return a.order - b.order
-    })
-    if (activeTrack === 'all') return ordered
-    return ordered.filter((p) => p.track === activeTrack)
-  }, [state.phases, activeTrack])
-
-  // Reset selectedPhaseId if switching tracks hides it
-  useEffect(() => {
-    if (!selectedPhaseId) return
-    const exists = visiblePhases.some((p) => p.id === selectedPhaseId)
-    if (!exists) setSelectedPhaseId(null)
-  }, [visiblePhases, selectedPhaseId])
-
-  const activeTopic = useMemo(
-    () => state.topics.find((t) => t.id === state.activeTopicId) || null,
-    [state.topics, state.activeTopicId]
+  const todayKey = getTodayKey()
+  const todayStudiedSeconds = Number(state.studyTimeByDate[todayKey] || 0)
+  const streak = useMemo(
+    () => calculateStreak(state.heatmap, state.studyTimeByDate),
+    [state.heatmap, state.studyTimeByDate]
   )
+
+  const dueRevisionsCount = useMemo(() => {
+    let count = 0
+    for (const t of state.topics) {
+      if (t.status !== 'completed' || !Array.isArray(t.revisions)) continue
+      for (const rev of t.revisions) {
+        if (!rev.revisedAt && rev.dueDate <= todayKey) count += 1
+      }
+    }
+    return count
+  }, [state.topics, todayKey])
+
+  const lastActiveTopic = useMemo(() => {
+    const id = state.lastActiveTopicId || state.activeTopicId
+    if (!id) return null
+    return state.topics.find((t) => t.id === id) || null
+  }, [state.topics, state.lastActiveTopicId, state.activeTopicId])
 
   const drawerTopic = useMemo(
-    () => state.topics.find((t) => t.id === drawerTopicId) || null,
-    [state.topics, drawerTopicId]
+    () => (drawer.topicId ? state.topics.find((t) => t.id === drawer.topicId) || null : null),
+    [state.topics, drawer.topicId]
   )
 
-  const playerTopic = useMemo(
-    () => (activePlayer ? state.topics.find((t) => t.id === activePlayer.topicId) || null : null),
-    [state.topics, activePlayer]
-  )
+  // Topics visible in the selected category
+  const phaseTopicsAll = useMemo(() => {
+    if (!selectedPhase) return []
+    return state.topics
+      .filter((t) => t.phaseId === selectedPhase.id)
+      .sort((a, b) => a.order - b.order)
+  }, [state.topics, selectedPhase])
 
-  const playerVideo = useMemo(
-    () =>
-      playerTopic && activePlayer
-        ? (playerTopic.videos || []).find((v) => v.id === activePlayer.videoId) || null
-        : null,
-    [playerTopic, activePlayer]
-  )
+  const phaseDoneCount = phaseTopicsAll.filter((t) => t.status === 'completed').length
+  const phasePercent =
+    phaseTopicsAll.length > 0
+      ? Math.round((phaseDoneCount / phaseTopicsAll.length) * 100)
+      : 0
 
-  // Filtered roadmap sections
-  const filteredPhaseSections = useMemo(() => {
+  const filteredTopics = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    const candidatePhases = selectedPhaseId
-      ? visiblePhases.filter((p) => p.id === selectedPhaseId)
-      : visiblePhases
+    return phaseTopicsAll.filter((t) => {
+      if (statusFilter === 'resolve') {
+        if (!(t.problems || []).some((p) => p.resolveLater)) return false
+      } else if (statusFilter === 'todo' && t.status !== 'not_started') {
+        return false
+      } else if (statusFilter === 'in_progress' && t.status !== 'in_progress') {
+        return false
+      } else if (statusFilter === 'completed' && t.status !== 'completed') {
+        return false
+      }
 
-    return candidatePhases
-      .map((phase) => {
-        const phaseAllTopics = state.topics
-          .filter((t) => t.phaseId === phase.id)
-          .sort((a, b) => a.order - b.order)
-
-        const matchedTopics = phaseAllTopics.filter((topic) => {
-          // Status filter
-          if (statusFilter === 'resolve') {
-            const hasResolve = (topic.problems || []).some((p) => p.resolveLater)
-            if (!hasResolve) return false
-          } else if (statusFilter !== 'all' && topic.status !== statusFilter) {
-            return false
-          }
-
-          // Search query
-          if (!q) return true
-          const inTitle = topic.title.toLowerCase().includes(q)
-          const inTag = (topic.tag || '').toLowerCase().includes(q)
-          const inNotes = (topic.notes || '').toLowerCase().includes(q)
-          const inPhase = phase.title.toLowerCase().includes(q)
-          const inProblems = (topic.problems || []).some((p) =>
-            p.title.toLowerCase().includes(q)
-          )
-          return inTitle || inTag || inNotes || inPhase || inProblems
-        })
-
-        return {
-          phase,
-          totalCount: phaseAllTopics.length,
-          doneCount: phaseAllTopics.filter((t) => t.status === 'completed').length,
-          topics: matchedTopics,
-        }
-      })
-      .filter((section) => {
-        // Show empty phase only when no filter/search is hiding topics
-        if (q || statusFilter !== 'all') {
-          return section.topics.length > 0
-        }
-        return true
-      })
-  }, [visiblePhases, selectedPhaseId, state.topics, searchQuery, statusFilter])
-
-  const totalMatchingTopics = useMemo(
-    () => filteredPhaseSections.reduce((acc, s) => acc + s.topics.length, 0),
-    [filteredPhaseSections]
-  )
-
-  const resolveTotalCount = useMemo(
-    () =>
-      state.topics.filter((t) => (t.problems || []).some((p) => p.resolveLater)).length,
-    [state.topics]
-  )
+      if (!q) return true
+      return (
+        t.title.toLowerCase().includes(q) ||
+        (t.tag || '').toLowerCase().includes(q) ||
+        (t.notes || '').toLowerCase().includes(q)
+      )
+    })
+  }, [phaseTopicsAll, searchQuery, statusFilter])
 
   // --- Handlers ---
+
+  const handleSelectTrack = useCallback(
+    (track) => {
+      setActiveTrack(track)
+      const first = state.phases
+        .filter((p) => p.track === track)
+        .sort((a, b) => a.order - b.order)[0]
+      if (first) setSelectedPhaseId(first.id)
+      setSearchQuery('')
+      setStatusFilter('all')
+    },
+    [state.phases]
+  )
+
+  const handleSelectPhase = useCallback((phaseId) => {
+    setSelectedPhaseId(phaseId)
+    setSearchQuery('')
+    setStatusFilter('all')
+  }, [])
 
   const handleToggleTheme = useCallback(() => {
     setState((prev) => ({
@@ -273,39 +220,129 @@ export default function App() {
     }))
   }, [])
 
-  const handleSelectPhase = useCallback((phaseId) => {
-    setSelectedPhaseId(phaseId)
-    if (phaseId) {
-      requestAnimationFrame(() => {
-        const el = document.getElementById(`phase-${phaseId}`) || roadmapRef.current
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
-    }
+  // Stopwatch controls
+  const handleToggleStopwatch = useCallback(() => {
+    const nowMs = Date.now()
+    setState((prev) => {
+      const sw = prev.stopwatch
+      if (sw.running) {
+        const added = sw.startedAt ? Math.max(0, Math.floor((nowMs - sw.startedAt) / 1000)) : 0
+        return {
+          ...prev,
+          stopwatch: {
+            elapsedSeconds: sw.elapsedSeconds + added,
+            startedAt: null,
+            running: false,
+          },
+          lastUpdated: new Date().toISOString(),
+        }
+      }
+      return {
+        ...prev,
+        stopwatch: {
+          ...sw,
+          startedAt: nowMs,
+          running: true,
+        },
+        lastUpdated: new Date().toISOString(),
+      }
+    })
   }, [])
 
-  const handleSelectActiveTopic = useCallback(
-    (topicId, defaultDays = 3) => {
-      const todayKey = getTodayKey()
-      const validDays = Math.max(1, Math.min(365, Math.floor(Number(defaultDays) || 3)))
+  const handleResetStopwatch = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      stopwatch: { elapsedSeconds: 0, startedAt: null, running: false },
+      lastUpdated: new Date().toISOString(),
+    }))
+  }, [])
+
+  const handleLogStopwatch = useCallback(
+    (secondsToLog) => {
+      const cleanSec = Math.max(0, Math.floor(Number(secondsToLog) || 0))
+      if (cleanSec <= 0) return
+      const today = getTodayKey()
+      setState((prev) => ({
+        ...prev,
+        studyTimeByDate: {
+          ...prev.studyTimeByDate,
+          [today]: (prev.studyTimeByDate[today] || 0) + cleanSec,
+        },
+        heatmap: {
+          ...prev.heatmap,
+          [today]: (prev.heatmap[today] || 0) + 1,
+        },
+        stopwatch: { elapsedSeconds: 0, startedAt: null, running: false },
+        lastUpdated: new Date().toISOString(),
+      }))
+      pushToast(`Logged ${formatStudyDuration(cleanSec)} to today's study time.`, 'success')
+    },
+    [pushToast]
+  )
+
+  // Top 3 goals
+  const handleUpdateGoalText = useCallback((goalId, text) => {
+    setState((prev) => ({
+      ...prev,
+      topThreeGoals: prev.topThreeGoals.map((g) => (g.id === goalId ? { ...g, text } : g)),
+      lastUpdated: new Date().toISOString(),
+    }))
+  }, [])
+
+  const handleToggleGoalDone = useCallback((goalId) => {
+    setState((prev) => ({
+      ...prev,
+      topThreeGoals: prev.topThreeGoals.map((g) =>
+        g.id === goalId ? { ...g, done: !g.done } : g
+      ),
+      lastUpdated: new Date().toISOString(),
+    }))
+  }, [])
+
+  // Topic Drawer & Active Topic
+  const handleOpenDrawer = useCallback((topicId, tab = 'overview') => {
+    setDrawer({ topicId, tab })
+    setState((prev) => ({
+      ...prev,
+      lastActiveTopicId: topicId,
+      lastUpdated: new Date().toISOString(),
+    }))
+  }, [])
+
+  const handleResumeTopic = useCallback(
+    (topicId) => {
+      const target = state.topics.find((t) => t.id === topicId)
+      if (!target) return
+      setActiveTrack(target.track)
+      setSelectedPhaseId(target.phaseId)
+      setDrawer({ topicId: target.id, tab: 'overview' })
+    },
+    [state.topics]
+  )
+
+  const handleSetActive = useCallback(
+    (topicId) => {
+      const today = getTodayKey()
+      const picked = state.topics.find((t) => t.id === topicId)
       setState((prev) => ({
         ...prev,
         activeTopicId: topicId,
+        lastActiveTopicId: topicId,
         topics: prev.topics.map((t) => {
           if (t.id !== topicId) return t
-          const nextDays = t.targetDays && t.targetDays >= 1 ? t.targetDays : validDays
-          const nextStart = t.startDate || todayKey
-          const nextEnd = t.targetEndDate || addDaysToKey(nextStart, nextDays)
+          const days = t.targetDays && t.targetDays >= 1 ? t.targetDays : 3
+          const start = t.startDate || today
+          const end = t.targetEndDate || addDaysToKey(start, days)
           return {
             ...t,
             status: t.status === 'not_started' ? 'in_progress' : t.status,
-            startDate: nextStart,
-            targetDays: nextDays,
-            targetEndDate: nextEnd,
+            startDate: start,
+            targetDays: days,
+            targetEndDate: end,
           }
         }),
         lastUpdated: new Date().toISOString(),
       }))
-      const picked = state.topics.find((t) => t.id === topicId)
       if (picked) pushToast(`Focusing on "${picked.title}"`, 'info')
     },
     [state.topics, pushToast]
@@ -313,53 +350,50 @@ export default function App() {
 
   const handleUpdateTargetDays = useCallback(
     (topicId, days) => {
-      const validDays = Math.max(1, Math.min(365, Math.floor(Number(days) || 1)))
-      const todayKey = getTodayKey()
+      const valid = Math.max(1, Math.min(365, Math.floor(Number(days) || 1)))
+      const today = getTodayKey()
       setState((prev) => ({
         ...prev,
-        topics: prev.topics.map((t) => {
-          if (t.id !== topicId) return t
-          const startDate = todayKey
-          return {
-            ...t,
-            startDate,
-            targetDays: validDays,
-            targetEndDate: addDaysToKey(startDate, validDays),
-          }
-        }),
+        topics: prev.topics.map((t) =>
+          t.id === topicId
+            ? {
+                ...t,
+                startDate: today,
+                targetDays: valid,
+                targetEndDate: addDaysToKey(today, valid),
+              }
+            : t
+        ),
         lastUpdated: new Date().toISOString(),
       }))
-      pushToast(`Target set to ${validDays} ${validDays === 1 ? 'day' : 'days'}.`, 'success')
+      pushToast(`Target set to ${valid} ${valid === 1 ? 'day' : 'days'}.`, 'success')
     },
     [pushToast]
   )
 
   const handleChangeStatus = useCallback(
     (topicId, nextStatus) => {
-      const todayKey = getTodayKey()
+      const today = getTodayKey()
       let becameCompleted = false
       let completedTitle = ''
 
       setState((prev) => {
         const nextHeatmap = { ...prev.heatmap }
         const topics = prev.topics.map((t) => {
-          if (t.id !== topicId) return t
-          if (t.status === nextStatus) return t
-
-          if (nextStatus === 'completed' && t.status !== 'completed') {
+          if (t.id !== topicId || t.status === nextStatus) return t
+          if (nextStatus === 'completed') {
             becameCompleted = true
             completedTitle = t.title
-            nextHeatmap[todayKey] = (nextHeatmap[todayKey] || 0) + 1
+            nextHeatmap[today] = (nextHeatmap[today] || 0) + 1
             return {
               ...t,
               status: 'completed',
               completedAt: new Date().toISOString(),
-              completedDateKey: todayKey,
-              revisions: buildRevisionSchedule(todayKey),
+              completedDateKey: today,
+              revisions: buildRevisionSchedule(today),
             }
           }
-
-          if (nextStatus !== 'completed' && t.status === 'completed') {
+          if (t.status === 'completed') {
             return {
               ...t,
               status: nextStatus,
@@ -368,16 +402,15 @@ export default function App() {
               revisions: [],
             }
           }
-
           return {
             ...t,
             status: nextStatus,
-            startDate: nextStatus === 'in_progress' ? t.startDate || todayKey : t.startDate,
+            startDate: nextStatus === 'in_progress' ? t.startDate || today : t.startDate,
           }
         })
-
         return {
           ...prev,
+          lastActiveTopicId: topicId,
           topics,
           heatmap: nextHeatmap,
           lastUpdated: new Date().toISOString(),
@@ -386,16 +419,34 @@ export default function App() {
 
       if (becameCompleted) {
         fireConfetti()
-        pushToast(`Completed "${completedTitle}"! Revisions scheduled (+3d, +7d, +21d).`, 'success')
+        pushToast(`Completed "${completedTitle}". Revisions scheduled.`, 'success')
       }
     },
     [pushToast]
+  )
+
+  const handleToggleRowStatus = useCallback(
+    (topicId) => {
+      const target = state.topics.find((t) => t.id === topicId)
+      if (!target) return
+      const next = target.status === 'completed' ? 'not_started' : 'completed'
+      handleChangeStatus(topicId, next)
+    },
+    [state.topics, handleChangeStatus]
   )
 
   const handleUpdateNotes = useCallback((topicId, notes) => {
     setState((prev) => ({
       ...prev,
       topics: prev.topics.map((t) => (t.id === topicId ? { ...t, notes } : t)),
+      lastUpdated: new Date().toISOString(),
+    }))
+  }, [])
+
+  const handleUpdateCodeSnippet = useCallback((topicId, codeSnippet) => {
+    setState((prev) => ({
+      ...prev,
+      topics: prev.topics.map((t) => (t.id === topicId ? { ...t, codeSnippet } : t)),
       lastUpdated: new Date().toISOString(),
     }))
   }, [])
@@ -413,7 +464,7 @@ export default function App() {
         ),
         lastUpdated: new Date().toISOString(),
       }))
-      pushToast('Resource link added.', 'success')
+      pushToast('Resource added.', 'success')
     },
     [pushToast]
   )
@@ -432,8 +483,9 @@ export default function App() {
 
   const handleAddVideo = useCallback(
     (topicId, video) => {
+      const newId = `vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       const newVideo = {
-        id: `vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: newId,
         title: video.title,
         url: video.url,
         embedUrl: video.embedUrl,
@@ -447,7 +499,8 @@ export default function App() {
         ),
         lastUpdated: new Date().toISOString(),
       }))
-      pushToast(`Saved "${newVideo.title}" to study videos.`, 'success')
+      pushToast(`Saved "${newVideo.title}".`, 'success')
+      return newId
     },
     [pushToast]
   )
@@ -480,17 +533,10 @@ export default function App() {
         ),
         lastUpdated: new Date().toISOString(),
       }))
-      setActivePlayer((prev) =>
-        prev && prev.topicId === topicId && prev.videoId === videoId ? null : prev
-      )
       pushToast('Video removed.', 'info')
     },
     [pushToast]
   )
-
-  const handlePlayVideo = useCallback((topicId, videoId) => {
-    setActivePlayer({ topicId, videoId, minimized: false })
-  }, [])
 
   const handleAddProblem = useCallback(
     (topicId, problem) => {
@@ -505,7 +551,7 @@ export default function App() {
         ),
         lastUpdated: new Date().toISOString(),
       }))
-      pushToast('Problem logged!', 'success')
+      pushToast('Problem logged.', 'success')
     },
     [pushToast]
   )
@@ -541,12 +587,12 @@ export default function App() {
 
   const handleMarkRevised = useCallback(
     (topicId, intervalDays) => {
-      const todayKey = getTodayKey()
+      const today = getTodayKey()
       setState((prev) => ({
         ...prev,
         heatmap: {
           ...prev.heatmap,
-          [todayKey]: (prev.heatmap[todayKey] || 0) + 1,
+          [today]: (prev.heatmap[today] || 0) + 1,
         },
         topics: prev.topics.map((t) =>
           t.id === topicId
@@ -562,7 +608,7 @@ export default function App() {
         ),
         lastUpdated: new Date().toISOString(),
       }))
-      pushToast(`Marked +${intervalDays}d revision complete (+1 streak log)!`, 'success')
+      pushToast(`Marked +${intervalDays}d revision done.`, 'success')
     },
     [pushToast]
   )
@@ -570,7 +616,6 @@ export default function App() {
   const handleSaveTopicModal = useCallback(
     (payload) => {
       if (payload.id) {
-        // Edit existing topic
         setState((prev) => ({
           ...prev,
           topics: prev.topics.map((t) =>
@@ -589,12 +634,11 @@ export default function App() {
         }))
         pushToast(`Updated "${payload.title}".`, 'success')
       } else {
-        // Create custom topic
         setState((prev) => {
-          const siblingOrders = prev.topics
+          const orders = prev.topics
             .filter((t) => t.phaseId === payload.phaseId)
             .map((t) => t.order || 0)
-          const nextOrder = siblingOrders.length > 0 ? Math.max(...siblingOrders) + 1 : 1
+          const nextOrder = orders.length > 0 ? Math.max(...orders) + 1 : 1
           const newTopic = {
             id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             track: payload.track,
@@ -610,6 +654,7 @@ export default function App() {
             completedAt: null,
             completedDateKey: null,
             notes: '',
+            codeSnippet: '',
             resources: [],
             videos: [],
             problems: [],
@@ -622,7 +667,9 @@ export default function App() {
             lastUpdated: new Date().toISOString(),
           }
         })
-        pushToast(`Added "${payload.title}" to roadmap.`, 'success')
+        setActiveTrack(payload.track)
+        setSelectedPhaseId(payload.phaseId)
+        pushToast(`Added "${payload.title}".`, 'success')
       }
       setTopicModal((prev) => ({ ...prev, open: false, topic: null }))
     },
@@ -635,34 +682,33 @@ export default function App() {
       clearState()
       const fresh = createInitialState()
       setState(fresh)
-      setActiveTrack('all')
-      setSelectedPhaseId(null)
+      setActiveTrack('fullstack')
+      setSelectedPhaseId('fs-p1')
       setSearchQuery('')
       setStatusFilter('all')
-      setDrawerTopicId(null)
-      setActivePlayer(null)
-      pushToast('All data has been reset to defaults.', 'info')
+      setDrawer({ topicId: null, tab: 'overview' })
+      pushToast('All data reset to defaults.', 'info')
     } else if (confirmState.type === 'delete_topic' && confirmState.topic) {
       const target = confirmState.topic
       setState((prev) => ({
         ...prev,
         activeTopicId: prev.activeTopicId === target.id ? null : prev.activeTopicId,
+        lastActiveTopicId: prev.lastActiveTopicId === target.id ? null : prev.lastActiveTopicId,
         topics: prev.topics.filter((t) => t.id !== target.id),
         lastUpdated: new Date().toISOString(),
       }))
-      if (drawerTopicId === target.id) setDrawerTopicId(null)
-      setActivePlayer((prev) => (prev && prev.topicId === target.id ? null : prev))
+      if (drawer.topicId === target.id) setDrawer({ topicId: null, tab: 'overview' })
       pushToast(`Deleted "${target.title}".`, 'info')
     }
     setConfirmState(null)
-  }, [confirmState, drawerTopicId, pushToast])
+  }, [confirmState, drawer.topicId, pushToast])
 
   const handleExportJson = useCallback(() => {
     try {
       exportStateAsJson(state)
-      pushToast('Backup JSON exported successfully.', 'success')
+      pushToast('Backup JSON exported.', 'success')
     } catch {
-      pushToast('Failed to export JSON backup.', 'error')
+      pushToast('Export failed.', 'error')
     }
   }, [state, pushToast])
 
@@ -671,397 +717,225 @@ export default function App() {
       try {
         const imported = parseImportedJson(text)
         setState(imported)
-        setSelectedPhaseId(null)
-        setDrawerTopicId(null)
-        setActivePlayer(null)
-        pushToast(
-          `Restored ${imported.topics.length} topics from backup!`,
-          'success'
-        )
+        setDrawer({ topicId: null, tab: 'overview' })
+        pushToast(`Restored ${imported.topics.length} topics from backup.`, 'success')
       } catch (err) {
-        pushToast(
-          err?.message || 'Invalid JSON backup file. Please select a valid export.',
-          'error'
-        )
+        pushToast(err?.message || 'Invalid JSON backup file.', 'error')
       }
     },
     [pushToast]
   )
-
-  const handlePomodoroComplete = useCallback(
-    (modeId, modeLabel) => {
-      if (modeId === 'break') {
-        pushToast('Break complete! Ready to jump back in?', 'info')
-        return
-      }
-      const todayKey = getTodayKey()
-      setState((prev) => ({
-        ...prev,
-        pomodoroSessions: (prev.pomodoroSessions || 0) + 1,
-        heatmap: {
-          ...prev.heatmap,
-          [todayKey]: (prev.heatmap[todayKey] || 0) + 1,
-        },
-        lastUpdated: new Date().toISOString(),
-      }))
-      pushToast(`${modeLabel} session complete! Logged to your heatmap.`, 'success')
-    },
-    [pushToast]
-  )
-
-  const handleToggleSound = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      soundEnabled: !prev.soundEnabled,
-    }))
-  }, [])
 
   return (
-    <div className="os-canvas min-h-screen w-full overflow-x-hidden pb-24">
-      <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6 px-4 py-5 sm:px-6 sm:py-7">
-        {/* 1. Header & Personal Branding */}
-        <Header
-          profile={state.profile}
-          theme={state.theme}
-          onToggleTheme={handleToggleTheme}
-          onUpdateProfile={handleUpdateProfile}
-          onExportJson={handleExportJson}
-          onImportJson={handleImportJson}
-          onRequestReset={() => setConfirmState({ type: 'reset' })}
-          onNotify={pushToast}
-        />
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#F6F7F9] dark:bg-[#09090B]">
+      {/* Slim Single-Row Top Bar */}
+      <TopBar
+        profile={state.profile}
+        theme={state.theme}
+        streak={streak}
+        todayStudiedSeconds={todayStudiedSeconds}
+        stopwatch={state.stopwatch}
+        onToggleStopwatch={handleToggleStopwatch}
+        onResetStopwatch={handleResetStopwatch}
+        onLogStopwatch={handleLogStopwatch}
+        onOpenActivity={() => setActivityOpen(true)}
+        onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+        onToggleTheme={handleToggleTheme}
+        onUpdateProfile={handleUpdateProfile}
+        onExportJson={handleExportJson}
+        onImportJson={handleImportJson}
+        onNotify={pushToast}
+      />
 
-        {/* 2. Top Stats Strip (4 KPI Cards) */}
-        <StatsBar stats={stats} />
-
-        {/* 3. Today's Revisions Alert (shows only when due/overdue) */}
-        <RevisionsAlert
-          topics={state.topics}
-          onMarkRevised={handleMarkRevised}
-          onOpenDrawer={setDrawerTopicId}
-        />
-
-        {/* 4. Pinned Active Focus Tracker */}
-        <ActiveFocusCard
-          activeTopic={activeTopic}
-          topics={state.topics}
-          phases={state.phases}
-          onSelectActiveTopic={handleSelectActiveTopic}
-          onUpdateTargetDays={handleUpdateTargetDays}
-          onChangeStatus={handleChangeStatus}
-          onOpenDrawer={setDrawerTopicId}
-          onAddVideo={handleAddVideo}
-          onPlayVideo={handlePlayVideo}
-        />
-
-        {/* 5. Dual-Mode Switcher + Add Custom Topic */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div
-            role="tablist"
-            aria-label="Roadmap track switcher"
-            className="inline-flex w-full overflow-x-auto rounded-lg border border-[#E4E4E7] bg-white p-1 sm:w-auto dark:border-white/[0.08] dark:bg-[#111114]"
-          >
-            {TRACK_TABS.map((tab) => {
-              const Icon = tab.icon
-              const isSelected = activeTrack === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => {
-                    setActiveTrack(tab.id)
-                    setSelectedPhaseId(null)
-                  }}
-                  className={`inline-flex flex-1 shrink-0 items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition sm:flex-initial ${
-                    isSelected
-                      ? 'bg-[#F4F5F7] text-zinc-900 shadow-xs dark:bg-white/[0.1] dark:text-zinc-50'
-                      : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                  {tab.label}
-                </button>
-              )
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={() =>
-              setTopicModal({
-                open: true,
-                mode: 'create',
-                topic: null,
-                defaultTrack: activeTrack === 'dsa' ? 'dsa' : 'fullstack',
-                defaultPhaseId: selectedPhaseId || '',
-              })
-            }
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Add topic
-          </button>
-        </div>
-
-        {/* 6. Sequence-Wise Phase Stepper */}
-        <PhaseStepper
-          phases={visiblePhases}
-          topics={state.topics}
-          selectedPhaseId={selectedPhaseId}
+      {/* 2-Column Split Main Workspace */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar
           activeTrack={activeTrack}
+          onSelectTrack={handleSelectTrack}
+          phases={state.phases}
+          topics={state.topics}
+          selectedPhaseId={selectedPhase?.id || null}
           onSelectPhase={handleSelectPhase}
+          dueRevisionsCount={dueRevisionsCount}
+          onOpenActivity={() => setActivityOpen(true)}
+          onRequestReset={() => setConfirmState({ type: 'reset' })}
+          profile={state.profile}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
         />
 
-        {/* 7. Consistency Heatmap */}
-        <Heatmap
-          heatmap={state.heatmap}
-          streak={stats.streak}
-          pomodoroSessions={state.pomodoroSessions}
-        />
+        {/* Right Main Panel */}
+        <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 pb-12">
+            {/* Slim Today's Top 3 + Resume Quick Button */}
+            <TopThreeBar
+              goals={state.topThreeGoals}
+              lastActiveTopic={lastActiveTopic}
+              onUpdateGoalText={handleUpdateGoalText}
+              onToggleGoalDone={handleToggleGoalDone}
+              onResumeTopic={handleResumeTopic}
+            />
 
-        {/* 8. Search & Status Filter Bar */}
-        <section
-          ref={roadmapRef}
-          aria-label="Roadmap modules"
-          className="scroll-mt-4 space-y-5"
-        >
-          <div className="ws-card flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="relative max-w-md flex-1">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400"
-                strokeWidth={1.5}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search topics, tags, notes, or problems..."
-                className="w-full rounded-md border border-[#E4E4E7] bg-[#F4F5F7] py-2 pl-9 pr-8 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-cyan-500 dark:border-white/[0.08] dark:bg-[#0C0C0F] dark:text-zinc-100 dark:placeholder:text-zinc-500"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
-                  aria-label="Clear search"
-                >
-                  <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </button>
-              )}
-            </div>
+            {/* Selected Category Header + Controls */}
+            {selectedPhase && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                      <span>{activeTrack === 'fullstack' ? 'Full Stack AI' : 'DSA Mastery'}</span>
+                      <span>·</span>
+                      <span>{selectedPhase.level}</span>
+                    </div>
+                    <h2 className="mt-0.5 font-display text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+                      {selectedPhase.title}
+                    </h2>
+                  </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 text-xs text-zinc-400 dark:text-zinc-500">
-                <Filter className="h-3 w-3" strokeWidth={1.5} />
-                Status
-              </span>
-              <div className="inline-flex flex-wrap rounded-md border border-[#E4E4E7] bg-[#F4F5F7] p-0.5 dark:border-white/[0.08] dark:bg-[#0C0C0F]">
-                {STATUS_FILTERS.map((f) => {
-                  const isSelected = statusFilter === f.id
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setStatusFilter(f.id)}
-                      className={`rounded px-2.5 py-1 text-xs font-medium transition ${
-                        isSelected
-                          ? f.id === 'resolve'
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
-                            : f.id === 'completed'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                            : 'bg-white text-zinc-900 shadow-xs dark:bg-white/[0.1] dark:text-zinc-100'
-                          : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                      }`}
-                    >
-                      {f.label}
-                      {f.id === 'resolve' && resolveTotalCount > 0 && (
-                        <span className="ml-1 font-mono text-[11px] tabular-nums opacity-80">
-                          {resolveTotalCount}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-              <span className="font-mono text-xs tabular-nums text-zinc-400 dark:text-zinc-500">
-                {totalMatchingTopics} shown
-              </span>
-            </div>
-          </div>
-
-          {/* Phase Sections */}
-          {filteredPhaseSections.length === 0 ? (
-            <div className="ws-card flex flex-col items-center justify-center px-6 py-14 text-center">
-              <Sparkles className="h-6 w-6 text-zinc-400" strokeWidth={1.5} />
-              <h3 className="mt-3 font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                No matching topics
-              </h3>
-              <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
-                {statusFilter === 'resolve'
-                  ? 'Star any DSA problem inside a topic drawer to queue it for re-solving.'
-                  : 'Try clearing your search query or switching the status filter back to All.'}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('')
-                  setStatusFilter('all')
-                  setSelectedPhaseId(null)
-                }}
-                className="mt-4 rounded-md border border-[#E4E4E7] bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 dark:border-white/[0.08] dark:bg-[#0C0C0F] dark:text-zinc-200 dark:hover:border-white/[0.16]"
-              >
-                Clear filters
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-5">
-              {filteredPhaseSections.map(({ phase, topics, doneCount, totalCount }) => {
-                const isPhaseDone = totalCount > 0 && doneCount === totalCount
-                const phasePercent =
-                  totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0
-                const isDsa = phase.track === 'dsa'
-                const phaseCode = String(phase.order).padStart(2, '0')
-
-                return (
-                  <div
-                    key={phase.id}
-                    id={`phase-${phase.id}`}
-                    className="ws-card scroll-mt-4 p-5"
-                  >
-                    {/* Phase Header */}
-                    <div className="mb-4 flex flex-col gap-3 border-b border-[#E4E4E7] pb-4 sm:flex-row sm:items-center sm:justify-between dark:border-white/[0.06]">
-                      <div className="flex min-w-0 items-center gap-3.5">
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
+                      <div className="h-[3px] w-20 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/[0.08]">
                         <div
-                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md font-mono text-xs font-medium tabular-nums ${
-                            isPhaseDone
-                              ? 'bg-emerald-500 text-white'
-                              : isDsa
-                              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                              : 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-400'
-                          }`}
-                        >
-                          {isPhaseDone ? <Check className="h-4 w-4" strokeWidth={2.25} /> : phaseCode}
-                        </div>
-
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                            <span>{isDsa ? 'DSA Mastery' : 'Full Stack AI'}</span>
-                            <span>·</span>
-                            <span className="font-mono tabular-nums">Phase {phaseCode}</span>
-                            <span>·</span>
-                            <span>{phase.level}</span>
-                            {isPhaseDone && (
-                              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                                Complete
-                              </span>
-                            )}
-                          </div>
-                          <h3 className="mt-0.5 font-display text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-                            {phase.title}
-                          </h3>
-                        </div>
+                          className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          style={{ width: `${phasePercent}%` }}
+                        />
                       </div>
-
-                      <div className="flex shrink-0 items-center gap-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-[3px] w-24 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/[0.06]">
-                            <div
-                              className={`h-full rounded-full transition-all duration-500 ${
-                                isPhaseDone || isDsa ? 'bg-emerald-500' : 'bg-cyan-500'
-                              }`}
-                              style={{ width: `${phasePercent}%` }}
-                            />
-                          </div>
-                          <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-                            {doneCount}/{totalCount}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setTopicModal({
-                              open: true,
-                              mode: 'create',
-                              topic: null,
-                              defaultTrack: phase.track,
-                              defaultPhaseId: phase.id,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-zinc-100"
-                          title={`Add topic to ${phase.title}`}
-                        >
-                          <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          Add
-                        </button>
-                      </div>
+                      <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                        {phaseDoneCount}/{phaseTopicsAll.length}
+                      </span>
                     </div>
 
-                    {/* Phase Topics Grid */}
-                    {topics.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-[#E4E4E7] px-4 py-6 text-center text-xs text-zinc-500 dark:border-white/[0.08]">
-                        No topics in this phase yet.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                        {topics.map((topic) => (
-                          <TopicCard
-                            key={topic.id}
-                            topic={topic}
-                            isActive={state.activeTopicId === topic.id}
-                            onSetActive={handleSelectActiveTopic}
-                            onChangeStatus={handleChangeStatus}
-                            onOpenDrawer={setDrawerTopicId}
-                            onEdit={(t) =>
-                              setTopicModal({
-                                open: true,
-                                mode: 'edit',
-                                topic: t,
-                                defaultTrack: t.track,
-                                defaultPhaseId: t.phaseId,
-                              })
-                            }
-                            onDelete={(t) =>
-                              setConfirmState({ type: 'delete_topic', topic: t })
-                            }
-                          />
-                        ))}
-                      </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTopicModal({
+                          open: true,
+                          mode: 'create',
+                          topic: null,
+                          defaultTrack: activeTrack,
+                          defaultPhaseId: selectedPhase.id,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Add Topic
+                    </button>
+                  </div>
+                </div>
+
+                {/* Compact filter & search bar */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative flex-1 max-w-xs">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400"
+                      strokeWidth={1.5}
+                    />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter topics..."
+                      className="w-full rounded-md border border-[#E4E4E7] bg-white py-1.5 pl-8 pr-7 text-xs outline-none focus:border-cyan-500 dark:border-white/[0.08] dark:bg-[#111114]"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                        aria-label="Clear filter"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.5} />
+                      </button>
                     )}
                   </div>
-                )
-              })}
-            </div>
-          )}
-        </section>
 
-        {/* Footer */}
-        <footer className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E4E7] pt-4 text-xs text-zinc-400 dark:border-white/[0.06] dark:text-zinc-500">
-          <span>Abhishek&apos;s Dev &amp; AI OS · Stored locally in your browser</span>
-          <span className="font-mono tabular-nums">
-            {stats.overallDone}/{stats.overallTotal} complete
-          </span>
-        </footer>
+                  <div className="inline-flex self-start rounded-md border border-[#E4E4E7] bg-white p-0.5 sm:self-auto dark:border-white/[0.08] dark:bg-[#111114]">
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'todo', label: 'Todo' },
+                      { id: 'in_progress', label: 'In Progress' },
+                      { id: 'completed', label: 'Done' },
+                      ...(activeTrack === 'dsa' ? [{ id: 'resolve', label: 'Re-solve' }] : []),
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStatusFilter(opt.id)}
+                        className={`rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                          statusFilter === opt.id
+                            ? 'bg-[#F2F3F5] text-zinc-900 dark:bg-white/[0.1] dark:text-zinc-50'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Single-line Topic Rows List */}
+                <div className="overflow-hidden rounded-lg border border-[#E4E4E7] bg-white dark:border-white/[0.08] dark:bg-[#111114]">
+                  {filteredTopics.length === 0 ? (
+                    <div className="px-6 py-10 text-center">
+                      <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                        No topics found
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-500">
+                        {searchQuery || statusFilter !== 'all'
+                          ? 'Try clearing your filter.'
+                          : 'Click "+ Add Topic" to add your first sub-topic.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#E4E4E7] dark:divide-white/[0.06]">
+                      {filteredTopics.map((topic) => (
+                        <TopicRow
+                          key={topic.id}
+                          topic={topic}
+                          isActive={state.activeTopicId === topic.id}
+                          onToggleStatus={handleToggleRowStatus}
+                          onOpenDrawer={handleOpenDrawer}
+                          onSetActive={handleSetActive}
+                          onEdit={(t) =>
+                            setTopicModal({
+                              open: true,
+                              mode: 'edit',
+                              topic: t,
+                              defaultTrack: t.track,
+                              defaultPhaseId: t.phaseId,
+                            })
+                          }
+                          onDelete={(t) =>
+                            setConfirmState({ type: 'delete_topic', topic: t })
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
       </div>
 
-      {/* Topic Drawer */}
+      {/* 3-Tab Right-Side Topic Drawer */}
       <TopicDrawer
         topic={drawerTopic}
         phase={drawerTopic ? phaseMap[drawerTopic.phaseId] : null}
         isActive={Boolean(drawerTopic && state.activeTopicId === drawerTopic.id)}
-        onClose={() => setDrawerTopicId(null)}
+        initialTab={drawer.tab}
+        onClose={() => setDrawer({ topicId: null, tab: 'overview' })}
         onChangeStatus={handleChangeStatus}
-        onSetActive={handleSelectActiveTopic}
+        onSetActive={handleSetActive}
         onUpdateTargetDays={handleUpdateTargetDays}
         onUpdateNotes={handleUpdateNotes}
+        onUpdateCodeSnippet={handleUpdateCodeSnippet}
         onAddResource={handleAddResource}
         onDeleteResource={handleDeleteResource}
         onAddVideo={handleAddVideo}
         onUpdateVideoNote={handleUpdateVideoNote}
         onDeleteVideo={handleDeleteVideo}
-        onPlayVideo={handlePlayVideo}
         onAddProblem={handleAddProblem}
         onToggleProblemResolve={handleToggleProblemResolve}
         onDeleteProblem={handleDeleteProblem}
@@ -1079,6 +953,19 @@ export default function App() {
         onNotify={pushToast}
       />
 
+      {/* Activity Heatmap & Due Revisions Modal */}
+      <ActivityModal
+        open={activityOpen}
+        onClose={() => setActivityOpen(false)}
+        heatmap={state.heatmap}
+        studyTimeByDate={state.studyTimeByDate}
+        streak={streak}
+        todayStudiedSeconds={todayStudiedSeconds}
+        topics={state.topics}
+        onMarkRevised={handleMarkRevised}
+        onOpenTopic={handleResumeTopic}
+      />
+
       {/* Add / Edit Topic Modal */}
       <TopicModal
         open={topicModal.open}
@@ -1094,50 +981,19 @@ export default function App() {
       {/* Confirm Reset / Delete Modal */}
       <ConfirmModal
         open={Boolean(confirmState)}
-        title={
-          confirmState?.type === 'reset'
-            ? 'Reset all data?'
-            : 'Delete this topic?'
-        }
+        title={confirmState?.type === 'reset' ? 'Reset all data?' : 'Delete this topic?'}
         description={
           confirmState?.type === 'reset'
-            ? 'This will clear all your progress, custom topics, notes, problem logs, heatmap history, and profile photo from localStorage and restore the default syllabus. Export a JSON backup first if you want to keep your data.'
-            : `Are you sure you want to permanently remove "${confirmState?.topic?.title || ''}" along with its notes, resources, and problem logs?`
+            ? 'This clears all progress, notes, videos, code snippets, stopwatch logs, and Top 3 goals from localStorage.'
+            : `Remove "${confirmState?.topic?.title || ''}" along with its notes, videos, code snippets, and problem logs?`
         }
-        confirmLabel={confirmState?.type === 'reset' ? 'Reset Everything' : 'Delete Topic'}
-        tone="rose"
+        confirmLabel={confirmState?.type === 'reset' ? 'Reset all' : 'Delete'}
         onConfirm={handleConfirmAction}
         onCancel={() => setConfirmState(null)}
       />
 
-      {/* Floating Pomodoro Timer */}
-      <PomodoroWidget
-        soundEnabled={state.soundEnabled}
-        onToggleSound={handleToggleSound}
-        onSessionComplete={handlePomodoroComplete}
-        sessionsCompleted={state.pomodoroSessions}
-      />
-
-      {/* Embedded YouTube Split-View Study Player */}
-      <YouTubePlayerModal
-        topic={playerTopic}
-        video={playerVideo}
-        minimized={Boolean(activePlayer?.minimized)}
-        onSelectVideo={handlePlayVideo}
-        onToggleMinimize={() =>
-          setActivePlayer((prev) => (prev ? { ...prev, minimized: !prev.minimized } : null))
-        }
-        onClose={() => setActivePlayer(null)}
-        onUpdateNotes={handleUpdateNotes}
-        onUpdateVideoNote={handleUpdateVideoNote}
-      />
-
       {/* Toasts */}
-      <Toast
-        toasts={toasts}
-        onDismiss={dismissToast}
-        offsetBottom={Boolean(playerTopic && playerVideo && activePlayer?.minimized)}
-      />
+      <Toast toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }

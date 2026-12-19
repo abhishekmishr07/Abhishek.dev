@@ -1,7 +1,13 @@
-import { createInitialState, DEFAULT_PROFILE, INITIAL_PHASES } from '../data/initialRoadmap'
+import {
+  createInitialState,
+  DEFAULT_PROFILE,
+  DEFAULT_TOP_THREE,
+  INITIAL_PHASES,
+} from '../data/initialRoadmap'
 import { getYouTubeEmbedUrl } from './youtube'
 
-export const STORAGE_KEY = 'abhishek_dev_ai_os_v1'
+export const STORAGE_KEY = 'abhishek_dev_ai_os_v2'
+const LEGACY_STORAGE_KEY = 'abhishek_dev_ai_os_v1'
 
 export function normalizeUrl(raw) {
   const trimmed = (raw || '').trim()
@@ -42,18 +48,24 @@ export function sanitizeState(raw) {
   }
 
   const base = createInitialState()
-  const phases = Array.isArray(raw.phases) && raw.phases.length > 0
-    ? raw.phases
-        .filter((p) => p && typeof p.id === 'string' && typeof p.title === 'string')
-        .map((p, idx) => ({
-          id: p.id,
-          track: p.track === 'dsa' ? 'dsa' : 'fullstack',
-          order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx + 1,
-          shortLabel: typeof p.shortLabel === 'string' ? p.shortLabel : `Phase ${idx + 1}`,
-          title: p.title,
-          level: typeof p.level === 'string' ? p.level : 'Basic',
-        }))
-    : INITIAL_PHASES
+  const initialPhaseById = Object.fromEntries(INITIAL_PHASES.map((p) => [p.id, p]))
+
+  const phases =
+    Array.isArray(raw.phases) && raw.phases.length > 0
+      ? raw.phases
+          .filter((p) => p && typeof p.id === 'string' && typeof p.title === 'string')
+          .map((p, idx) => ({
+            id: p.id,
+            track: p.track === 'dsa' ? 'dsa' : 'fullstack',
+            order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx + 1,
+            shortLabel:
+              typeof p.shortLabel === 'string' && p.shortLabel && !p.shortLabel.startsWith('Phase ')
+                ? p.shortLabel
+                : initialPhaseById[p.id]?.shortLabel || p.title,
+            title: p.title,
+            level: typeof p.level === 'string' ? p.level : 'Basic',
+          }))
+      : INITIAL_PHASES
 
   const validPhaseIds = new Set(phases.map((p) => p.id))
 
@@ -87,10 +99,7 @@ export function sanitizeState(raw) {
               if (!safeEmbed) return null
               return {
                 id: typeof v.id === 'string' ? v.id : `vid-${Math.random().toString(36).slice(2, 9)}`,
-                title:
-                  typeof v.title === 'string' && v.title.trim()
-                    ? v.title.trim()
-                    : 'Study Video',
+                title: typeof v.title === 'string' && v.title.trim() ? v.title.trim() : 'Study video',
                 url: v.url.trim(),
                 embedUrl: safeEmbed,
                 addedAt: typeof v.addedAt === 'string' ? v.addedAt : new Date().toISOString(),
@@ -107,8 +116,7 @@ export function sanitizeState(raw) {
               id: typeof p.id === 'string' ? p.id : `prob-${Math.random().toString(36).slice(2, 9)}`,
               title: p.title.trim(),
               url: typeof p.url === 'string' ? p.url : '',
-              difficulty:
-                p.difficulty === 'Easy' || p.difficulty === 'Hard' ? p.difficulty : 'Medium',
+              difficulty: p.difficulty === 'Easy' || p.difficulty === 'Hard' ? p.difficulty : 'Medium',
               timeTaken: p.timeTaken === '' || p.timeTaken == null ? '' : Number(p.timeTaken) || '',
               approach: typeof p.approach === 'string' ? p.approach : '',
               resolveLater: Boolean(p.resolveLater),
@@ -142,6 +150,7 @@ export function sanitizeState(raw) {
         completedAt: typeof t.completedAt === 'string' ? t.completedAt : null,
         completedDateKey: typeof t.completedDateKey === 'string' ? t.completedDateKey : null,
         notes: typeof t.notes === 'string' ? t.notes : '',
+        codeSnippet: typeof t.codeSnippet === 'string' ? t.codeSnippet : '',
         resources,
         videos,
         problems,
@@ -163,6 +172,19 @@ export function sanitizeState(raw) {
     }
   }
 
+  const studyTimeByDate = {}
+  if (
+    raw.studyTimeByDate &&
+    typeof raw.studyTimeByDate === 'object' &&
+    !Array.isArray(raw.studyTimeByDate)
+  ) {
+    for (const [key, value] of Object.entries(raw.studyTimeByDate)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(key) && Number(value) > 0) {
+        studyTimeByDate[key] = Math.round(Number(value))
+      }
+    }
+  }
+
   const profileInput = raw.profile && typeof raw.profile === 'object' ? raw.profile : {}
   const profile = {
     fullName:
@@ -175,41 +197,75 @@ export function sanitizeState(raw) {
         : DEFAULT_PROFILE.subtitle,
     avatar: typeof profileInput.avatar === 'string' ? profileInput.avatar : null,
     githubUrl:
-      typeof profileInput.githubUrl === 'string' ? profileInput.githubUrl.trim() : DEFAULT_PROFILE.githubUrl,
+      typeof profileInput.githubUrl === 'string'
+        ? profileInput.githubUrl.trim()
+        : DEFAULT_PROFILE.githubUrl,
     linkedinHandle:
       typeof profileInput.linkedinHandle === 'string'
         ? profileInput.linkedinHandle.trim()
         : DEFAULT_PROFILE.linkedinHandle,
   }
 
+  const topThreeGoals =
+    Array.isArray(raw.topThreeGoals) && raw.topThreeGoals.length === 3
+      ? raw.topThreeGoals.map((g, idx) => ({
+          id: typeof g?.id === 'string' ? g.id : `goal-${idx + 1}`,
+          text: typeof g?.text === 'string' ? g.text : '',
+          done: Boolean(g?.done),
+        }))
+      : DEFAULT_TOP_THREE.map((g) => ({ ...g }))
+
+  const sw = raw.stopwatch && typeof raw.stopwatch === 'object' ? raw.stopwatch : {}
+  const stopwatch = {
+    elapsedSeconds: Number.isFinite(Number(sw.elapsedSeconds))
+      ? Math.max(0, Math.floor(Number(sw.elapsedSeconds)))
+      : 0,
+    startedAt:
+      sw.running && Number.isFinite(Number(sw.startedAt)) ? Number(sw.startedAt) : null,
+    running: Boolean(sw.running && Number.isFinite(Number(sw.startedAt))),
+  }
+
   const validTopicIds = new Set(topics.map((t) => t.id))
+  const activeTopicId =
+    typeof raw.activeTopicId === 'string' && validTopicIds.has(raw.activeTopicId)
+      ? raw.activeTopicId
+      : null
+  const lastActiveTopicId =
+    typeof raw.lastActiveTopicId === 'string' && validTopicIds.has(raw.lastActiveTopicId)
+      ? raw.lastActiveTopicId
+      : activeTopicId
 
   return {
     ...base,
-    version: 1,
+    version: 2,
     theme: raw.theme === 'light' ? 'light' : 'dark',
     profile,
     phases,
     topics,
-    activeTopicId:
-      typeof raw.activeTopicId === 'string' && validTopicIds.has(raw.activeTopicId)
-        ? raw.activeTopicId
-        : null,
+    activeTopicId,
+    lastActiveTopicId,
     heatmap,
-    pomodoroSessions: Number.isFinite(Number(raw.pomodoroSessions))
-      ? Math.max(0, Math.round(Number(raw.pomodoroSessions)))
-      : 0,
-    soundEnabled: raw.soundEnabled !== false,
+    studyTimeByDate,
+    stopwatch,
+    topThreeGoals,
     lastUpdated: new Date().toISOString(),
   }
 }
 
 export function loadState() {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return createInitialState()
-    const parsed = JSON.parse(raw)
-    return sanitizeState(parsed)
+    const rawV2 = window.localStorage.getItem(STORAGE_KEY)
+    if (rawV2) {
+      return sanitizeState(JSON.parse(rawV2))
+    }
+    // Seamless upgrade from v1 if present
+    const rawV1 = window.localStorage.getItem(LEGACY_STORAGE_KEY)
+    if (rawV1) {
+      const migrated = sanitizeState(JSON.parse(rawV1))
+      saveState(migrated)
+      return migrated
+    }
+    return createInitialState()
   } catch {
     return createInitialState()
   }
@@ -222,9 +278,10 @@ export function saveState(state) {
   } catch (err) {
     return {
       ok: false,
-      error: err?.name === 'QuotaExceededError'
-        ? 'Storage quota exceeded. Try using a smaller profile photo or exporting a backup.'
-        : 'Could not save to localStorage.',
+      error:
+        err?.name === 'QuotaExceededError'
+          ? 'Storage quota exceeded. Try a smaller photo or export a backup.'
+          : 'Could not save to localStorage.',
     }
   }
 }
@@ -232,6 +289,7 @@ export function saveState(state) {
 export function clearState() {
   try {
     window.localStorage.removeItem(STORAGE_KEY)
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY)
     return true
   } catch {
     return false
